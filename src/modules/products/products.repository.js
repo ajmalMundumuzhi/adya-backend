@@ -57,9 +57,12 @@ async function createVariants(productId, variants) {
     isActive: variant.isActive !== false
   }));
 
-  const insertedVariants = await ProductVariant.insertMany(documents, {
-    ordered: true
-  });
+  const insertedVariants = await ProductVariant.insertMany(
+    documents,
+    {
+      ordered: true
+    }
+  );
 
   if (insertedVariants.length !== documents.length) {
     throw new Error("Not all product variants were saved");
@@ -76,6 +79,43 @@ function update(id, data) {
     .populate("categoryId", "name slug")
     .populate("subcategoryIds", "name slug")
     .populate("offerId", "name discountPercentage discountAmount");
+}
+
+// Update storefront labels without modifying other product data.
+function updateLabels(id, data) {
+  const allowedFields = [
+    "isBestSeller",
+    "isNewArrival",
+    "isOnSale",
+    "isSoldOut"
+  ];
+
+  const updates = {};
+
+  for (const field of allowedFields) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) {
+      if (typeof data[field] !== "boolean") {
+        throw new TypeError(`${field} must be a boolean`);
+      }
+
+      updates[field] = data[field];
+    }
+  }
+
+  if (Object.keys(updates).length === 0) {
+    throw new Error("No valid product labels provided");
+  }
+
+  return Product.findByIdAndUpdate(
+    id,
+    {
+      $set: updates
+    },
+    {
+      returnDocument: "after",
+      runValidators: true
+    }
+  ).lean();
 }
 
 function deleteVariants(productId) {
@@ -110,6 +150,7 @@ module.exports = {
   create,
   createVariants,
   update,
+  updateLabels,
   deleteVariants,
   deactivateVariants,
   deactivate,

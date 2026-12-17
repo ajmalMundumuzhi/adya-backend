@@ -1,6 +1,10 @@
-﻿
-const service = require("./products.service");
-const { createProductSchema } = require("./products.validation");
+﻿const service = require("./products.service");
+const {
+  createProductSchema,
+  updateProductSchema,
+  updateProductLabelsSchema
+} = require("./products.validation");
+
 const cloudinaryService = require("../../services/cloudinary.service");
 
 function sendError(res, error) {
@@ -86,7 +90,7 @@ async function create(req, res) {
 
 async function update(req, res) {
   try {
-    const data = createProductSchema.partial().parse(req.body);
+    const data = updateProductSchema.parse(req.body);
     const product = await service.update(req.params.id, data);
 
     if (!product) {
@@ -99,6 +103,33 @@ async function update(req, res) {
     return res.json({
       success: true,
       message: "Product updated successfully",
+      product
+    });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+// Update storefront labels independently
+async function updateLabels(req, res) {
+  try {
+    const data = updateProductLabelsSchema.parse(req.body);
+
+    const product = await service.updateLabels(
+      req.params.id,
+      data
+    );
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: "Product not found"
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Product labels updated successfully",
       product
     });
   } catch (error) {
@@ -160,6 +191,7 @@ module.exports = {
   getById,
   create,
   update,
+  updateLabels,
   deactivate,
   uploadProductImage
 };

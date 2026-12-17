@@ -1,5 +1,4 @@
-﻿
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 const repository = require("./products.repository");
 
 const Product = require("../../models/Product");
@@ -10,10 +9,56 @@ const Order = require("../../models/Order");
 const Cart = require("../../models/Cart");
 const Wishlist = require("../../models/Wishlist");
 
+const PRODUCT_LABEL_FIELDS = [
+  "isBestSeller",
+  "isNewArrival",
+  "isOnSale",
+  "isSoldOut"
+];
+
 function makeError(message, statusCode) {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
+}
+
+// Existing products without label fields default to false.
+function normalizeProductLabels(product) {
+  if (!product) {
+    return null;
+  }
+
+  return {
+    ...product,
+    isBestSeller: product.isBestSeller === true,
+    isNewArrival: product.isNewArrival === true,
+    isOnSale: product.isOnSale === true,
+    isSoldOut: product.isSoldOut === true
+  };
+}
+
+function applyBooleanFilter(filter, query, field) {
+  const value = query[field];
+
+  if (value === undefined) {
+    return;
+  }
+
+  if (value === true || value === "true") {
+    filter[field] = true;
+    return;
+  }
+
+  if (value === false || value === "false") {
+    // Also includes existing products without this field.
+    filter[field] = { $ne: true };
+    return;
+  }
+
+  throw makeError(
+    `${field} must be true or false`,
+    400
+  );
 }
 
 async function list(query = {}) {
@@ -25,7 +70,10 @@ async function list(query = {}) {
 
   if (query.search) {
     const search = String(query.search).trim();
-    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escapedSearch = search.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&"
+    );
 
     filter.$or = [
       { name: { $regex: escapedSearch, $options: "i" } },
@@ -39,7 +87,24 @@ async function list(query = {}) {
   }
 
   if (query.isActive !== undefined) {
-    filter.isActive = query.isActive === "true";
+    if (query.isActive === true || query.isActive === "true") {
+      filter.isActive = true;
+    } else if (
+      query.isActive === false ||
+      query.isActive === "false"
+    ) {
+      filter.isActive = false;
+    } else {
+      throw makeError(
+        "isActive must be true or false",
+        400
+      );
+    }
+  }
+
+  // Apply storefront label filters before pagination.
+  for (const field of PRODUCT_LABEL_FIELDS) {
+    applyBooleanFilter(filter, query, field);
   }
 
   const [products, total] = await Promise.all([
@@ -54,7 +119,7 @@ async function list(query = {}) {
     : [];
 
   const productsWithVariants = products.map(product => ({
-    ...product,
+    ...normalizeProductLabels(product),
     variants: variants.filter(
       variant =>
         variant.productId.toString() === product._id.toString()
@@ -79,10 +144,12 @@ async function getById(id) {
     return null;
   }
 
-  const variants = await repository.findVariantsByProductId(product._id);
+  const variants = await repository.findVariantsByProductId(
+    product._id
+  );
 
   return {
-    ...product,
+    ...normalizeProductLabels(product),
     variants
   };
 }
@@ -91,7 +158,10 @@ async function create(data) {
   const { variants, ...productData } = data;
 
   if (!Array.isArray(variants) || variants.length === 0) {
-    throw makeError("At least one product variant is required", 400);
+    throw makeError(
+      "At least one product variant is required",
+      400
+    );
   }
 
   let product;
@@ -123,7 +193,10 @@ async function create(data) {
         repository.deleteVariants(product._id),
         repository.deleteProduct(product._id)
       ]).catch((cleanupError) => {
-        console.error("Product creation cleanup failed:", cleanupError);
+        console.error(
+          "Product creation cleanup failed:",
+          cleanupError
+        );
       });
     }
 
@@ -148,8 +221,51 @@ async function update(id, data) {
     await repository.deleteVariants(product._id);
 
     if (variants.length) {
-      await repository.createVariants(product._id, variants);
+      await repository.createVariants(
+        product._id,
+        variants
+      );
     }
+  }
+
+  return getById(product._id);
+}
+
+// Update only the provided storefront label fields.
+async function updateLabels(id, data = {}) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw makeError("Invalid product ID", 400);
+  }
+
+  const updates = {};
+
+  for (const field of PRODUCT_LABEL_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) {
+      if (typeof data[field] !== "boolean") {
+        throw makeError(
+          `${field} must be a boolean`,
+          400
+        );
+      }
+
+      updates[field] = data[field];
+    }
+  }
+
+  if (Object.keys(updates).length === 0) {
+    throw makeError(
+      "At least one product label must be provided",
+      400
+    );
+  }
+
+  const product = await repository.updateLabels(
+    id,
+    updates
+  );
+
+  if (!product) {
+    return null;
   }
 
   return getById(product._id);
@@ -250,6 +366,7 @@ module.exports = {
   getById,
   create,
   update,
+  updateLabels,
   deactivate,
   deletePermanently
 };
